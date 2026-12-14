@@ -30,6 +30,7 @@
 #![allow(incomplete_features)]
 #![allow(internal_features)]
 #![allow(long_running_const_eval)]
+#![allow(uncommon_codepoints)]
 //
 #![no_std]
 //
