@@ -1,147 +1,129 @@
 use alloc::vec::Vec;
 
-const BUCKETS<const N: usize>: usize = const { 1 << N.bit_width() };
-
 macro_rules! each {
-    ($slice:expr $(, $cond:expr)? $(; $i:ident)? => $($body:tt)+) => {{
-        let mut s = $slice;
-        macro_rules! body { $($body)+ }
-        each!(@ s, 16 $($i)? $(, $cond)? => v0 0, v1 1, v2 2, v3 3, v4 4, v5 5, v6 6, v7 7, v8 8, v9 9, v10 10, v11 11, v12 12, v13 13, v14 14, v15 15);
-        each!(@ s, 1 $($i)? $(, $cond)? => v0 0);
-    }};
-    (@ $s:ident, $n:literal $($i:ident)? $(, $cond:expr)? => $($v:ident $k:literal),+) => {
-        while let &[$($v,)+ ref rest @ ..] = $s $(&& $cond)? {
-            $s = rest;
-            $(body!($v, $k);)+
-            $($i += $n;)?
-        }
+    ($s:expr $(, $cond:expr)? => |$v:ident| $body:block) => {
+        each!($s, $v, $body $(, $cond)?;
+            a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p,
+            q, r, s, t, u, v, w, x, y, z, aa, ab, ac, ad, ae, af)
     };
+    ($s:expr, $v:ident, $body:block $(, $cond:expr)?; $($x:ident),+) => {{
+        let mut rest = $s;
+        while let &[$($x,)+ ref tail @ ..] = rest $(&& $cond)? {
+            $(let $v = $x; $body)+
+            rest = tail;
+        }
+        while let &[$v, ref tail @ ..] = rest $(&& $cond)? {
+            $body
+            rest = tail;
+        }
+    }};
+}
+
+const LIMIT: usize = 64;
+const SLOTS<const N: usize>: usize = const { (2 << N.bit_width()) + LIMIT };
+
+const fn to_vec<T: Copy>(s: &[T]) -> Vec<T> {
+    let mut result = Vec::with_capacity(s.len());
+    // SAFETY: result's allocation has room for all of s and cannot overlap it.
+    unsafe {
+        core::ptr::copy_nonoverlapping(s.as_ptr(), result.as_mut_ptr(), s.len());
+        result.set_len(s.len());
+    }
+    result
 }
 
 macro_rules! normalize {
     ($name:ident, $ty:ty, $uty:ty) => {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::too_many_lines)]
-        pub(crate) const fn $name<const N: usize>(a: [$ty; N]) -> Vec<$ty> {
-            const fn sort<const N: usize, const B: usize>(
-                a: &[$ty],
-                out: &mut [$ty; N],
-                mut dest: usize,
-            ) -> usize {
-                let first = a[0];
-                let mut diff = 0;
-                each!(a, diff & const { 1 << (<$ty>::BITS - 1) } == 0 => ($v:expr, $k:expr) => {
-                    diff |= $v ^ first;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        pub(crate) const fn $name<const N: usize>(mut a: [$ty; N]) -> Vec<$ty> {
+            const fn split(a: &mut [$ty], tmp: &mut [$ty], bits: u32) -> usize {
+                let bit = 1 << (bits - 1);
+                let (mut lo, mut hi) = (0, a.len());
+                each!(&*a => |v| {
+                    if (v ^ <$ty>::MIN) & bit == 0 { tmp[lo] = v; lo += 1; }
+                    else { hi -= 1; tmp[hi] = v; }
                 });
-                let bits = (diff as $uty).bit_width();
-                let shift = bits.saturating_sub(a.len().bit_width());
-                let key = <$ty>::MIN ^ ((first ^ <$ty>::MIN) & (!0 << (bits - 1) << 1));
-
-                let mut heads = [usize::MAX; B];
-                let mut next = [usize::MAX; B];
-                let mut bucket = [first; B];
-                let mut i = 0;
-                if shift == 0 {
-                    each!(a; i => ($v:expr, $k:expr) => {
-                        heads[($v ^ key) as $uty as usize] = i | $k;
-                    });
-                } else {
-                    each!(a; i => ($v:expr, $k:expr) => {
-                        let h = &mut heads[(($v ^ key) as $uty >> shift) as usize];
-                        next[i | $k] = *h;
-                        *h = i | $k;
-                    });
-                }
-                // SAFETY: yes.
-                let used = unsafe { core::slice::from_raw_parts(heads.as_ptr(), 1 << (bits - shift)) };
-                each!(used => ($h:expr, $k:expr) => {
-                    if let usize::MAX = $h {} else {
-                        let start = dest;
-                        let mut last = a[$h];
-                        out[dest] = last;
-                        dest += 1;
-                        let mut i = next[$h];
-                        'list: loop {
-                            if let usize::MAX = i {
-                                break;
-                            }
-                            let mut v = a[i];
-                            i = next[i];
-                            if v == last {
-                                continue;
-                            }
-                            if v < last {
-                                if dest - start >= 6 {
-                                    let mut n = i;
-                                    let mut k = 0;
-                                    while k != 10 && n != usize::MAX {
-                                        n = next[n];
-                                        k += 1;
-                                    }
-                                    if n != usize::MAX || dest - start >= 32 {
-                                        let mut len = 0;
-                                        i = $h;
-                                        while i != usize::MAX {
-                                            bucket[len] = a[i];
-                                            len += 1;
-                                            i = next[i];
-                                        }
-                                        // SAFETY: yes.
-                                        let b = unsafe { core::slice::from_raw_parts(bucket.as_ptr(), len) };
-                                        dest = match len {
-                                            ..1024 => sort::<N, 1024>(b, out, start),
-                                            _ => sort::<N, B>(b, out, start),
-                                        };
-                                        break;
-                                    }
-                                }
-                                let mut j = start;
-                                loop {
-                                    let o = out[j];
-                                    if v < o {
-                                        out[j] = v;
-                                        v = o;
-                                        if v == last {
-                                            break;
-                                        }
-                                    } else if v == o {
-                                        continue 'list;
-                                    }
-                                    j += 1;
-                                }
-                            }
-                            out[dest] = v;
-                            last = v;
-                            dest += 1;
-                        }
-                    }
-                });
-                dest
+                a.copy_from_slice(&tmp[..a.len()]);
+                lo
             }
 
-            let &[mut last, ref tail @ ..] = a.as_slice() else {
-                return Vec::new();
-            };
+            const fn sort<const N: usize, const B: usize>(a: &mut [$ty; N]) -> Vec<$ty> {
+                let mut out = [0; N];
+                let mut len = 0;
+                let mut ends = [N; <$ty>::BITS as usize + 1];
+                let (mut depth, mut start) = (0, 0);
+                'range: loop {
+                    let end = ends[depth];
+                    let input = &a[start..end];
+                    let (first, mut diff) = (input[0], 0);
+                    each!(input, diff & const { 1 << (<$ty>::BITS - 1) } == 0 => |v| {
+                        diff |= first ^ v;
+                    });
+                    let bits = (diff as $uty).bit_width();
+                    let key = if bits == <$ty>::BITS { <$ty>::MIN } else { first >> bits << bits };
+                    let shift = bits.saturating_sub(input.len().bit_width() + 1);
+                    let mut slots = [<$ty>::MIN; B];
+                    let mut has_min = false;
+
+                    if shift == 0 {
+                        each!(input => |v| {
+                            if let <$ty>::MIN = v { has_min = true; }
+                            else { slots[(v ^ key) as $uty as usize] = v; }
+                        });
+                    } else {
+                        each!(input => |v| {
+                            if let <$ty>::MIN = v {
+                                has_min = true;
+                            } else {
+                                let mut i = ((v ^ key) as $uty >> shift) as usize;
+                                let mut x = v;
+                                let mut left = LIMIT;
+                                loop {
+                                    let slot = &mut slots[i];
+                                    let y = *slot;
+                                    if let <$ty>::MIN = y { *slot = x; break; }
+                                    if x == y { break; }
+                                    if x < y { *slot = x; x = y; }
+                                    i += 1;
+                                    left -= 1;
+                                    if let 0 = left {
+                                        depth += 1;
+                                        let mid = split(&mut a[start..end], &mut out[len..], bits);
+                                        ends[depth] = start + mid;
+                                        continue 'range;
+                                    }
+                                }
+                            }
+                        });
+                    }
+
+                    if has_min { out[len] = <$ty>::MIN; len += 1; }
+                    let used = (1 << (bits - shift)) + LIMIT;
+                    each!(&slots[..used] => |v| {
+                        match v {
+                            <$ty>::MIN => {}
+                            _ => { out[len] = v; len += 1; }
+                        }
+                    });
+                    if depth == 0 { return to_vec(&out[..len]); }
+                    depth -= 1;
+                    start = end;
+                }
+            }
+
+            let &[mut last, ref tail @ ..] = a.as_slice() else { return Vec::new() };
             let mut out = a;
-            let mut len = 1;
-            let mut sorted = true;
-            each!(tail, sorted => ($v:expr, $k:expr) => {
-                if last != $v {
-                    sorted &= last < $v;
-                    out[len] = $v;
+            let (mut len, mut sorted) = (1, true);
+            each!(tail, sorted => |v| {
+                if v != last {
+                    sorted &= last < v;
+                    out[len] = v;
                     len += 1;
-                    last = $v;
+                    last = v;
                 }
             });
-            if !sorted {
-                len = sort::<N, { BUCKETS::<N> }>(&a, &mut out, 0);
-            }
-            let mut result: Vec<$ty> = Vec::with_capacity(len);
-            // SAFETY: yes.
-            unsafe {
-                core::ptr::copy_nonoverlapping(out.as_ptr(), result.as_mut_ptr(), len);
-                result.set_len(len);
-            }
-            result
+            if sorted { return to_vec(&out[..len]); }
+            sort::<N, { SLOTS::<N> }>(&mut a)
         }
     };
 }
