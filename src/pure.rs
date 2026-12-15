@@ -1,8 +1,6 @@
 use crate::Set;
 use crate::Sure;
-use crate::sure_eq::SureEq;
-
-use core::marker::Destruct;
+use crate::sure_type::SureType;
 
 /// Wraps a pure function.
 #[derive(Clone, Copy)]
@@ -25,11 +23,7 @@ impl<F: Copy + Send + Sync + 'static> Pure<F> {
     }
 
     /// TODO(doc)
-    pub const fn call1<
-        A: SureEq + const Ord + Copy + const Destruct,
-        const A_SET: Set<A>,
-        OUTPUT: SureEq + const Ord + Copy + const Destruct,
-    >(
+    pub const fn call1<A: SureType, const A_SET: Set<A>, OUTPUT: SureType>(
         self,
         a: Sure<A, A_SET>,
     ) -> Sure<OUTPUT, { IMAGE1::<A, A_SET, OUTPUT, F> }>
@@ -42,11 +36,11 @@ impl<F: Copy + Send + Sync + 'static> Pure<F> {
 
     /// TODO(doc)
     pub const fn call2<
-        A: SureEq + const Ord + Copy + const Destruct,
-        B: SureEq + const Ord + Copy + const Destruct,
+        A: SureType,
+        B: SureType,
         const A_SET: Set<A>,
         const B_SET: Set<B>,
-        OUTPUT: SureEq + const Ord + Copy + const Destruct,
+        OUTPUT: SureType,
     >(
         self,
         a: Sure<A, A_SET>,
@@ -76,9 +70,9 @@ impl<F: Copy + Send + Sync + 'static> AssumePure for F {
 }
 
 const IMAGE1<
-    A: SureEq + Copy,
+    A: SureType,
     const A_SET: Set<A>,
-    OUTPUT: SureEq + Copy,
+    OUTPUT: SureType,
     F: const Fn(A) -> OUTPUT + Copy + Send + Sync + 'static,
 >: Set<OUTPUT> = {
     use crate::set::LENGTH;
@@ -105,11 +99,11 @@ const IMAGE1<
 };
 
 const IMAGE2<
-    A: SureEq + Copy,
-    B: SureEq + Copy,
+    A: SureType,
+    B: SureType,
     const A_SET: Set<A>,
     const B_SET: Set<B>,
-    OUTPUT: SureEq + Copy,
+    OUTPUT: SureType,
     F: const Fn(A, B) -> OUTPUT + Copy + Send + Sync + 'static,
 >: Set<OUTPUT> = {
     use crate::set::CARTESIAN_LENGTH;

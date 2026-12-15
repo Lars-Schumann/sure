@@ -1,8 +1,6 @@
-use core::marker::Destruct;
-
 use crate::const_helpers as ch;
 use crate::set;
-use crate::sure_eq::SureEq;
+use crate::sure_type::SureType;
 
 /// A nicer way of writing `&'static [T]`.
 pub type Set<T> = &'static [T];
@@ -13,11 +11,11 @@ pub type Set<T> = &'static [T];
 /// This invariant may be relied upon by `unsafe` code, and breaking it is considered undefined behavior (UB).
 #[derive(Debug, Copy, Clone)]
 #[repr(transparent)]
-pub struct Sure<T: SureEq, const SET: Set<T>>(T);
+pub struct Sure<T: SureType, const SET: Set<T>>(T);
 
 impl<T, const SET: Set<T>> Sure<T, SET>
 where
-    T: Copy + const Destruct + SureEq + const Ord,
+    T: SureType,
 {
     /// The exhaustive set of values that could be stored in this type.
     pub const SET: Set<T> = SET;
@@ -50,7 +48,10 @@ where
     /// # Errors
     ///
     /// Will return `Err(value)` if the given value is not found in `SET` as explained above.
-    pub const fn new_via_binary_search(value: T) -> Result<Self, T> {
+    pub const fn new_via_binary_search(value: T) -> Result<Self, T>
+    where
+        T: const Ord,
+    {
         match Self::set_contains_via_binary_search(&value) {
             true => Ok(
                 // SAFETY: we just checked precondition #1: `Self::set_contains(value)`, since the binary search is strictly more conservative.
@@ -89,7 +90,10 @@ where
     ///
     /// In that sense, this function is more conservative than `set_contains`, only returning `true` when `set_contains` would also return `true`.
     #[must_use]
-    pub const fn set_contains_via_binary_search(value: &T) -> bool {
+    pub const fn set_contains_via_binary_search(value: &T) -> bool
+    where
+        T: const Ord,
+    {
         let Ok(index) = SET.binary_search(value) else {
             return false;
         };
@@ -109,9 +113,12 @@ where
     ///
     /// It only sorts and deduplicates the values stored in `SET`.
     #[must_use]
-    pub const fn normalize(self) -> Sure<T, { set::NORMALIZE::<T, SET> }> {
+    pub const fn normalize(self) -> Sure<T, { set::NORMALIZE::<T, SET> }>
+    where
+        T: const Ord,
+    {
         // SAFETY: `NORMALIZE` only sorts and deduplicates the elements in `SET`, so its output will have identical elements.
-        // We rely on the unsafe `SureEq` trait to guarantee that we don't delete any unique elements.
+        // We rely on the unsafe `SureType` trait to guarantee that we don't delete any unique elements.
         unsafe { self.cast_unchecked() }
     }
 

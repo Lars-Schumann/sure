@@ -50,8 +50,8 @@ mod spec;
 /// Helpers for common set operations.
 pub mod set;
 
-/// The `SureEq` trait and its implementations, which this crate relies on to make some operations sound.
-pub mod sure_eq;
+/// The `SureType` trait and its implementations, which this crate relies on to make some operations sound.
+pub mod sure_type;
 
 pub use base::Set;
 pub use base::Sure;

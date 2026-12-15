@@ -1,33 +1,32 @@
 use alloc::vec;
 use alloc::vec::Vec;
-use core::marker::Destruct;
 
 use crate::base::Set;
 use crate::const_helpers as ch;
 use crate::normalize;
 use crate::spec::try_fn_once;
-use crate::sure_eq::SureEq;
+use crate::sure_type::SureType;
 
-pub(crate) const LENGTH<T: SureEq, const SET: Set<T>>: usize = const { SET.len() };
+pub(crate) const LENGTH<T: SureType, const SET: Set<T>>: usize = const { SET.len() };
 
-pub(crate) const CARTESIAN_LENGTH<T: SureEq, U: SureEq, const A: Set<T>, const B: Set<U>>: usize =
-    const { A.len() * B.len() };
+pub(crate) const CARTESIAN_LENGTH<T: SureType, U: SureType, const A: Set<T>, const B: Set<U>>:
+    usize = const { A.len() * B.len() };
 
 /// Returns the input slice, normalized (sorted and deduplicated).
-pub const NORMALIZE<T: SureEq + const Ord + Copy + const Destruct, const SET: Set<T>>: Set<T> = const {
+pub const NORMALIZE<T: SureType + const Ord, const SET: Set<T>>: Set<T> = const {
     let arr: [T; LENGTH::<T, SET>] = SET.try_into().ok().unwrap();
     normalize(arr)
 };
 
 /// Returns the input slices concatenated with each other.
-pub const UNION<T: SureEq + Copy, const SETS: Set<Set<T>>>: Set<T> =
+pub const UNION<T: SureType, const SETS: Set<Set<T>>>: Set<T> =
     const { union_(SETS).const_make_global() };
 
 /// Returns the intersection of all input slices.
-pub const INTERSECTION<T: SureEq + Copy + const Destruct, const SETS: Set<Set<T>>>: Set<T> =
+pub const INTERSECTION<T: SureType, const SETS: Set<Set<T>>>: Set<T> =
     const { intersection(SETS).const_make_global() };
 
-const fn deduped<T: SureEq + Copy>(slice: &[T]) -> Vec<T> {
+const fn deduped<T: SureType>(slice: &[T]) -> Vec<T> {
     let [first, ..] = slice else { return vec![] };
 
     let slice_len = slice.len();
@@ -71,7 +70,7 @@ const fn union_<T: Copy>(sets: &[&[T]]) -> Vec<T> {
     union_
 }
 
-const fn intersection<T: SureEq + Copy + [const] Destruct>(sets: &[&[T]]) -> Vec<T> {
+const fn intersection<T: SureType>(sets: &[&[T]]) -> Vec<T> {
     let [first_set, ..] = sets else {
         return vec![];
     };
@@ -87,9 +86,7 @@ const fn intersection<T: SureEq + Copy + [const] Destruct>(sets: &[&[T]]) -> Vec
 }
 
 #[doc(hidden)]
-pub const fn normalize<T: SureEq + [const] Ord + Copy + [const] Destruct, const LEN: usize>(
-    arr: [T; LEN],
-) -> Set<T> {
+pub const fn normalize<T: SureType + [const] Ord, const LEN: usize>(arr: [T; LEN]) -> Set<T> {
     match try_fn_once::<[T; LEN], Vec<T>, [u8; LEN], Vec<u8>>(arr, normalize_u8) {
         Ok(normalized) => return normalized.const_make_global(),
         Err(_slice) => {}
