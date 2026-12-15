@@ -3,26 +3,28 @@ use alloc::vec::Vec;
 const LIMIT: usize = 80;
 const SLOTS<const N: usize>: usize = const { (2 << N.bit_width()) + LIMIT };
 
-const fn gap(diff: u128, bits: u32, width: u32) -> Option<(u32, usize)> {
+const fn index_bits(diff: u128, bits: u32, width: u32, direct: u32) -> (u32, Option<usize>) {
     let mut low = 0;
-    while low < width {
+    while low < direct {
         let shift = (diff >> low).trailing_zeros().min(bits);
-        if bits - shift <= width {
-            return Some((shift, (1 << low) - 1));
+        if bits - shift <= direct {
+            return (shift, Some((1 << low) - 1));
         }
         low += shift + 1;
     }
-    None
+    (bits - width, None)
 }
 
 macro_rules! normalize {
     ($ty:ident, $u:ty) => {
         normalize!($ty, $u, prev, last,
-            [prev a, a b, b c, c d, d e, e f, f g, g h, h i, i j, j k, k l, l m, m n, n o, o p,
-             p q, q r, r s, s t, t u, u v, v w, w x, x y, y z, z aa, aa ab, ab ac, ac ad, ad ae, ae last],
-            [prev last]);
+            [prev a k1, a b k2, b c k3, c d k4, d e k5, e f k6, f g k7, g h k8,
+             h i k9, i j k10, j k k11, k l k12, l m k13, m n k14, n o k15, o p k16,
+             p q k17, q r k18, r s k19, s t k20, t u k21, u v k22, v w k23, w x k24,
+             x y k25, y z k26, z aa k27, aa ab k28, ab ac k29, ac ad k30, ad ae k31, ae last k32],
+            [prev last i]);
     };
-    ($ty:ident, $u:ty, $prev:ident, $last:ident, $([$($p:ident $v:ident),+]),+) => {
+    ($ty:ident, $u:ty, $prev:ident, $last:ident, $([$($p:ident $v:ident $i:ident),+]),+) => {
         pub(crate) const fn ${concat(normalize_, $ty)}<const N: usize>(a: [$ty; N]) -> Vec<$ty> {
             let &[mut $prev, ref tail @ ..] = a.as_slice() else { return Vec::new() };
             let mut rest = tail;
@@ -64,7 +66,8 @@ macro_rules! normalize {
                     rest = tail;
                 })+
                 let bits = (diff as $u).bit_width();
-                let key = if bits == $ty::BITS { $ty::MIN } else { first >> bits << bits };
+                let (prefix, sign) = if bits == $ty::BITS { (0, $ty::MIN) }
+                    else { (first >> bits << bits, 0) };
                 let width = input.len().bit_width() + 1;
                 let direct = (width + 1).min(N.bit_width() + 1);
                 if input.len() != N {
@@ -72,76 +75,72 @@ macro_rules! normalize {
                     slots[..used].copy_from_slice(&const { [$ty::MIN; B] }[..used]);
                 }
 
-                let mut has_min = false;
-                let shift;
+                let (shift, direct_mask) = index_bits(diff as $u as u128, bits, width, direct);
+                let high = (prefix as $u >> shift) as usize;
                 rest = input;
-                if let Some((skip, mask)) = gap(diff as $u as u128, bits, direct) {
-                    shift = skip;
-                    $(while let &[$($v,)+ ref tail @ ..] = rest {
-                        $(match $v {
-                            $ty::MIN => has_min = true,
-                            _ => if let 0 = shift {
-                                if let 0 = key { slots[$v as usize] = $v; }
-                                else { slots[($v ^ key) as $u as usize] = $v; }
-                            } else {
-                                let high = (($v ^ key) as $u >> shift) as usize;
-                                if let 0 = mask { slots[high] = $v; }
-                                else { slots[(high & !mask) | ($v as usize & mask)] = $v; }
-                            }
-                        })+
-                        rest = tail;
-                    })+
-                } else {
-                    shift = bits - width;
-                    let mut i;
-                    let crowded = 'place: {
-                        $(while let &[$(mut $v,)+ ref tail @ ..] = rest {
+                let mut has_min = false;
+                let crowded = 'place: {
+                    $(while let &[$(mut $v,)+ ref tail @ ..] = rest {
+                        $(let mut $i;)+
+                        if shift == 0 { $($i = $v as $u as usize;)+ }
+                        else { $($i = ($v as $u >> shift) as usize;)+ }
+                        if high != 0 { $($i ^= high;)+ }
+                        if let Some(mask) = direct_mask {
+                            if mask != 0 { $($i = ($i & !mask) | ($v as usize & mask);)+ }
+                            $(if let $ty::MIN = $v { has_min = true; } else { slots[$i] = $v; })+
+                        } else {
                             let mut probes = LIMIT;
                             $(if let $ty::MIN = $v { has_min = true; } else {
-                                i = (($v ^ key) as $u >> shift) as usize;
                                 loop {
-                                    match slots[i] {
+                                    match slots[$i] {
                                         ref mut slot @ $ty::MIN => { *slot = $v; break; }
                                         y => {
-                                            if $v < y { slots[i] = $v; $v = y; }
+                                            if ($v as $u) < y as $u { slots[$i] = $v; $v = y; }
                                             else if $v == y { break; }
-                                            i += 1;
+                                            $i += 1;
                                             probes -= 1;
                                             if let 0 = probes { break 'place $v; }
                                         }
                                     }
                                 }
                             })+
-                            rest = tail;
-                        })+
-                        $ty::MIN
-                    };
-                    if crowded != $ty::MIN {
-                        let rank = (crowded ^ key) as $u;
-                        let mask = <$u>::MAX >> ($ty::BITS - bits);
-                        let edge = if depth < $ty::BITS as usize { rank.min(rank ^ mask) } else { rank };
-                        let cut = (edge.bit_width() + 1).clamp(width, bits - 1);
-                        let boundary = if rank == edge { 1 << cut } else { mask << cut & mask };
-                        let pivot = key ^ boundary as $ty;
-                        let (mut lo, mut hi) = (0, input.len());
-                        rest = input;
-                        $(while let &[$($v,)+ ref tail @ ..] = rest {
-                            $(if $v < pivot { slots[lo] = $v; lo += 1; }
-                            else { hi -= 1; slots[hi] = $v; })+
-                            rest = tail;
-                        })+
-                        a[start..end].copy_from_slice(&slots[..end - start]);
-                        depth += 1;
-                        ends[depth] = start + lo;
-                        continue;
-                    }
+                        }
+                        rest = tail;
+                    })+
+                    $ty::MIN
+                };
+                if crowded != $ty::MIN {
+                    let key = prefix | sign;
+                    let rank = (crowded ^ key) as $u;
+                    let mask = <$u>::MAX >> ($ty::BITS - bits);
+                    let edge = if depth < $ty::BITS as usize { rank.min(rank ^ mask) } else { rank };
+                    let cut = (edge.bit_width() + 1).clamp(width, bits - 1);
+                    let boundary = if rank == edge { 1 << cut } else { mask << cut & mask };
+                    let pivot = key ^ boundary as $ty;
+                    let (mut lo, mut hi) = (0, input.len());
+                    rest = input;
+                    $(while let &[$($v,)+ ref tail @ ..] = rest {
+                        $(if $v < pivot { slots[lo] = $v; lo += 1; }
+                        else { hi -= 1; slots[hi] = $v; })+
+                        rest = tail;
+                    })+
+                    a[start..end].copy_from_slice(&slots[..end - start]);
+                    depth += 1;
+                    ends[depth] = start + lo;
+                    continue;
                 }
                 if has_min { a[len] = $ty::MIN; len += 1; }
-                rest = &slots[..(1 << (bits - shift)) + LIMIT];
-                $(while let &[$($v,)+ ref tail @ ..] = rest {
-                    $(match $v { $ty::MIN => {}, _ => { a[len] = $v; len += 1; } })+
-                    rest = tail;
-                })+
+                let mut mid = (sign as $u >> shift) as usize;
+                while (slots[mid] as $u) < sign as $u { mid += 1; }
+                let used = (1 << (bits - shift)) + LIMIT;
+                let mut runs = &[&slots[mid..used], &slots[..mid]][..];
+                while let &[mut rest, ref next @ ..] = runs {
+                    $(while let &[$($v,)+ ref tail @ ..] = rest {
+                        $(match $v { $ty::MIN => {}, _ => { a[len] = $v; len += 1; } })+
+                        rest = tail;
+                    })+
+                    runs = next;
+                }
                 if depth == 0 { return to_vec(&a[..len]); }
                 depth -= 1;
                 start = end;
