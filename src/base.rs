@@ -90,7 +90,13 @@ where
     /// In that sense, this function is more conservative than `set_contains`, only returning `true` when `set_contains` would also return `true`.
     #[must_use]
     pub const fn set_contains_via_binary_search(value: &T) -> bool {
-        SET.binary_search(value).is_ok()
+        let Ok(index) = SET.binary_search(value) else {
+            return false;
+        };
+        // A wrong or malicious `Ord` impl may return `Ok(index)` that points to an element
+        // that doesn't compare equal to `value`, so we must actually check it.
+        // I just index here because if `binary_search` returns and invalid index that's not my fault.
+        SET[index] == *value
     }
 
     /// Returns the value stored in this `Sure`.
