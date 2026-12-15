@@ -1,42 +1,45 @@
 use alloc::vec::Vec;
 
-const LIMIT: usize = 64;
+const LIMIT: usize = 80;
 const SLOTS<const N: usize>: usize = const { (2 << N.bit_width()) + LIMIT };
 
+const fn gap(diff: u128, bits: u32, width: u32) -> Option<(u32, usize)> {
+    let mut low = 0;
+    while low < width {
+        let shift = (diff >> low).trailing_zeros().min(bits);
+        if bits - shift <= width {
+            return Some((shift, (1 << low) - 1));
+        }
+        low += shift + 1;
+    }
+    None
+}
+
 macro_rules! normalize {
-    ($name:ident, $ty:ident, $u:ty) => {
-        normalize!($name, $ty, $u,
+    ($ty:ident, $u:ty) => {
+        normalize!($ty, $u,
             [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p,
              q, r, s, t, u, v, w, x, y, z, aa, ab, ac, ad, ae, af], [v]);
     };
-    ($name:ident, $ty:ident, $u:ty, $([$($v:ident),+]),+) => {
-        pub(crate) const fn $name<const N: usize>(a: [$ty; N]) -> Vec<$ty> {
+    ($ty:ident, $u:ty, $([$($v:ident),+]),+) => {
+        pub(crate) const fn ${concat(normalize_, $ty)}<const N: usize>(a: [$ty; N]) -> Vec<$ty> {
             let &[mut last, ref tail @ ..] = a.as_slice() else { return Vec::new() };
             let mut rest = tail;
             'sorted: {
                 let descending = last > a[N - 1];
-                if !descending {
-                    'strict: {
-                        $(while let &[$($v,)+ ref tail @ ..] = rest {
-                            $(if last >= $v {
-                                if last > $v { break 'sorted; }
-                                break 'strict;
-                            }
-                            last = $v;)+
-                            rest = tail;
-                        })+
-                        return to_vec(&a);
-                    }
+                'strict: {
+                    if descending { break 'strict; }
+                    $(while let &[$($v,)+ ref tail @ ..] = rest {
+                        $(if last >= $v { break 'strict; }
+                        last = $v;)+
+                        rest = tail;
+                    })+
+                    return to_vec(&a);
                 }
                 let mut out = a;
-                let mut pos;
-                if descending {
-                    pos = N - 1;
-                    out[pos] = last;
-                } else {
-                    pos = N - rest.len();
-                    last = out[pos - 1];
-                }
+                let mut pos = N - rest.len();
+                last = out[pos - 1];
+                if descending { pos = N - 1; out[pos] = last; }
                 $(while let &[$($v,)+ ref tail @ ..] = rest {
                     $(if last != $v {
                         if descending {
@@ -57,33 +60,7 @@ macro_rules! normalize {
             ${concat(sort_, $ty)}::<N, { SLOTS::<N> }>(a)
         }
 
-        #[allow(clippy::cast_sign_loss, clippy::cast_possible_wrap)]
-        const fn ${concat(split_, $ty)}(
-            a: &mut [$ty], tmp: &mut [$ty], key: $ty, bits: u32,
-            width: u32, crowded: $ty, depth: usize,
-        ) -> usize {
-            let rank = (crowded ^ key) as $u;
-            let mask = <$u>::MAX >> ($ty::BITS - bits);
-            let lo = (rank.bit_width() + 1).max(width);
-            let hi = ((rank ^ mask).bit_width() + 1).max(width);
-            let pivot = if lo < bits {
-                key ^ (1 << lo)
-            } else if hi < bits && depth < $ty::BITS as usize {
-                key ^ ((mask << hi & mask) as $ty)
-            } else {
-                key ^ (1 << (bits - 1))
-            };
-            let (mut lo, mut hi, mut rest) = (0, a.len(), &*a);
-            $(while let &[$($v,)+ ref tail @ ..] = rest {
-                $(if $v < pivot { tmp[lo] = $v; lo += 1; }
-                else { hi -= 1; tmp[hi] = $v; })+
-                rest = tail;
-            })+
-            a.copy_from_slice(&tmp[..a.len()]);
-            lo
-        }
-
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_possible_wrap)]
         const fn ${concat(sort_, $ty)}<const N: usize, const B: usize>(mut a: [$ty; N]) -> Vec<$ty> {
             let mut ends = [N; 2 * $ty::BITS as usize + 1];
             let (mut depth, mut start, mut len) = (0, 0, 0);
@@ -105,16 +82,11 @@ macro_rules! normalize {
                     slots[..used].copy_from_slice(&const { [$ty::MIN; B] }[..used]);
                 }
 
-                let mut shift = bits.saturating_sub(direct);
-                let mut low = 0;
-                while low < bits - shift && (diff as $u >> low) & ((1 << shift) - 1) != 0 {
-                    low += 1;
-                }
                 let mut has_min = false;
+                let shift;
                 rest = input;
-                if shift == 0 || low < bits - shift {
-                    if low == 0 { shift = diff.trailing_zeros().min(bits); }
-                    let mask = (1usize << low) - 1;
+                if let Some((skip, mask)) = gap(diff as $u as u128, bits, direct) {
+                    shift = skip;
                     $(while let &[$($v,)+ ref tail @ ..] = rest {
                         $(match $v {
                             $ty::MIN => has_min = true,
@@ -131,28 +103,27 @@ macro_rules! normalize {
                     })+
                 } else {
                     shift = bits - width;
-                    let (mut i, mut left);
+                    let mut i;
                     let crowded = 'place: {
                         $(while let &[$(mut $v,)+ ref tail @ ..] = rest {
+                            let mut probes = LIMIT;
                             $(if let $ty::MIN = $v { has_min = true; } else {
                                 i = (($v ^ key) as $u >> shift) as usize;
                                 match slots[i] {
                                     ref mut slot @ $ty::MIN => *slot = $v,
-                                    mut y => {
-                                        left = LIMIT;
-                                        loop {
-                                            if $v < y {
-                                                slots[i] = $v;
-                                                $v = y;
-                                            } else if $v == y { break; }
-                                            i += 1;
-                                            match slots[i] {
-                                                ref mut slot @ $ty::MIN => { *slot = $v; break; }
-                                                next => y = next,
-                                            }
-                                            left -= 1;
-                                            if let 0 = left { break 'place $v; }
+                                    mut y => loop {
+                                        if $v <= y {
+                                            if $v == y { break; }
+                                            slots[i] = $v;
+                                            $v = y;
                                         }
+                                        i += 1;
+                                        match slots[i] {
+                                            ref mut slot @ $ty::MIN => { *slot = $v; break; }
+                                            next => y = next,
+                                        }
+                                        probes -= 1;
+                                        if let 0 = probes { break 'place $v; }
                                     }
                                 }
                             })+
@@ -161,11 +132,22 @@ macro_rules! normalize {
                         $ty::MIN
                     };
                     if crowded != $ty::MIN {
-                        let mid = ${concat(split_, $ty)}(
-                            &mut a[start..end], &mut slots, key, bits, width, crowded, depth,
-                        );
+                        let rank = (crowded ^ key) as $u;
+                        let mask = <$u>::MAX >> ($ty::BITS - bits);
+                        let edge = if depth < $ty::BITS as usize { rank.min(rank ^ mask) } else { rank };
+                        let cut = (edge.bit_width() + 1).max(width).min(bits - 1);
+                        let boundary = if rank == edge { 1 << cut } else { mask << cut & mask };
+                        let pivot = key ^ boundary as $ty;
+                        let (mut lo, mut hi) = (0, input.len());
+                        rest = input;
+                        $(while let &[$($v,)+ ref tail @ ..] = rest {
+                            $(if $v < pivot { slots[lo] = $v; lo += 1; }
+                            else { hi -= 1; slots[hi] = $v; })+
+                            rest = tail;
+                        })+
+                        a[start..end].copy_from_slice(&slots[..end - start]);
                         depth += 1;
-                        ends[depth] = start + mid;
+                        ends[depth] = start + lo;
                         continue;
                     }
                 }
@@ -193,11 +175,11 @@ const fn to_vec<T: Copy>(s: &[T]) -> Vec<T> {
     result
 }
 
-normalize!(normalize_u32, u32, u32);
-normalize!(normalize_u64, u64, u64);
-normalize!(normalize_u128, u128, u128);
-normalize!(normalize_usize, usize, usize);
-normalize!(normalize_i32, i32, u32);
-normalize!(normalize_i64, i64, u64);
-normalize!(normalize_i128, i128, u128);
-normalize!(normalize_isize, isize, usize);
+normalize!(u32, u32);
+normalize!(u64, u64);
+normalize!(u128, u128);
+normalize!(usize, usize);
+normalize!(i32, u32);
+normalize!(i64, u64);
+normalize!(i128, u128);
+normalize!(isize, usize);
