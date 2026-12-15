@@ -27,7 +27,7 @@ use core::marker::Freeze;
 ///
 /// If these conditions are fulfilled, this is sufficient to argue that the four required preconditions are satisfied.
 pub unsafe trait SureType:
-    Copy + const Eq + const Destruct + Freeze + ConstParamTy_ + 'static
+    Copy + const Eq + const Destruct + Freeze + ConstParamTy_ + Send + Sync + 'static
 {
 }
 
